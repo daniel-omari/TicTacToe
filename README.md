@@ -114,9 +114,13 @@ flowchart LR
   for a new opponent, and a private room stays open under the same code. A rematch starts
   once both players ask, with symbols swapped.
 - **Robustness:** malformed or oversized messages (over 1 KB) are refused without
-  affecting anyone else. The server pings every player every 30 seconds, which keeps
+  affecting anyone else. A connection that floods the server (more than 20 messages a
+  second) is dropped, and past 200 open connections newcomers are told the server is busy
+  instead of piling up. The server pings every player every 30 seconds, which keeps
   connections open through the host's proxy and frees the seat of anyone whose connection
   silently dropped.
+- **Browser hardening:** every response carries a Content-Security-Policy that allows only
+  the game's own scripts and its own WebSocket, and forbids other sites from framing it.
 - **Players and the leaderboard:** each browser keeps a random secret ID in local storage
   and sends it when joining. The server turns the ID into a public name (adjective, animal
   and number, so nobody types a name in) and records each finished game against both
@@ -192,7 +196,7 @@ served the page, over `wss://` on HTTPS, so no URLs need changing.
 ## Testing
 
 ```bash
-npm test        # compiles, then runs 40 tests: rules and AI, plus server integration tests
+npm test        # compiles, then runs 43 tests: rules and AI, plus server integration tests
 npm run lint    # ESLint
 npm run build   # just compile (and type-check)
 ```

@@ -382,11 +382,15 @@ function startOnlineGame(request: OnlineRequest): void {
 
     socket.onmessage = (event: MessageEvent<string>) => {
         const message = JSON.parse(event.data) as ServerMessage;
-        if (message.type === "not_found" || message.type === "full") { // couldn't join: back to the options
+        if (message.type === "not_found" || message.type === "full" || message.type === "busy") {
+            // Couldn't join: back to the options, with the reason
+            const reasons = {
+                full: "That room already has two players.",
+                not_found: "No room with that code. Check it and try again.",
+                busy: "The server is full right now. Try again in a minute.",
+            };
             leaveGame();
-            showOnlineMenu(message.type === "full"
-                ? "That room already has two players."
-                : "No room with that code. Check it and try again.");
+            showOnlineMenu(reasons[message.type]);
             return;
         }
         handleServerMessage(message);

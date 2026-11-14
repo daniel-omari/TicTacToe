@@ -12,7 +12,7 @@ import type { LeaderboardRow, ServerMessage } from "../src/shared/protocol.js";
 
 // Must be set before the server module loads, so it is imported dynamically below
 process.env.DB_PATH = ":memory:";
-const { server, wss, checkConnections } = await import("../src/server/app.js");
+const { server, wss, checkConnections, limits } = await import("../src/server/app.js");
 
 let baseUrl = "";
 
@@ -397,4 +397,41 @@ test("an oversized message closes only that connection, not the server", async (
     const update = await move(x, o, 4);
     assert.equal(update.board[4], "X");
     x.close(); o.close();
+});
+
+test("a connection that floods the server with messages is dropped", async () => {
+    const [x, o] = await startGame();
+    const spammer = await connect();
+    const closed = new Promise((resolve) => spammer.on("close", resolve));
+    for (let i = 0; i <= limits.maxMessagesPerSecond; i++) send(spammer, { type: "rematch" });
+    await closed;
+
+    const update = await move(x, o, 4);                     // everyone else carries on
+    assert.equal(update.board[4], "X");
+    x.close(); o.close();
+});
+
+test("connections over the limit are told the server is busy, then closed", async () => {
+    const [host] = await createRoom();
+    await pause(100);                                       // let earlier tests' sockets finish closing
+    const normal = limits.maxConnections;
+    limits.maxConnections = wss.clients.size;               // full: no room for anyone new
+    try {
+        const extra = await connect();
+        await new Promise((resolve) => extra.on("close", resolve));
+        assert.ok(extra.messages.some((m) => m.type === "busy"));
+    } finally {
+        limits.maxConnections = normal;
+    }
+    host.close();
+});
+
+test("every response carries the security headers", async () => {
+    const response = await fetch(`http://${baseUrl}/`);
+    const policy = response.headers.get("content-security-policy") ?? "";
+    assert.match(policy, /script-src 'self'(;|$)/);         // no inline or third-party scripts
+    assert.match(policy, /frame-ancestors 'none'/);
+    assert.ok(policy.includes(`ws://${baseUrl}`), "the page may open its own WebSocket");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("x-powered-by"), null);
 });

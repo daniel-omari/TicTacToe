@@ -23,6 +23,7 @@ export type ServerMessage =
     | { type: "rematch_requested" }
     | { type: "opponent_left" }
     | { type: "full" }
+    | { type: "busy" }                                  // server at its connection limit
     | { type: "not_found" };
 
 // One row of GET /leaderboard

@@ -13,6 +13,7 @@ import type { LeaderboardRow, ServerMessage } from "../shared/protocol.js";
 
 // A connected browser: the socket plus what the server knows about it
 interface Player extends WebSocket {
+    recentMessages: number;     // messages received in the current one-second window
     room?: string;              // code of the room it is in
     symbol?: Mark;              // the symbol the server gave it
     playerId: string | null;    // its secret browser ID, or null for a guest
@@ -35,6 +36,37 @@ type Incoming = Record<string, unknown>;
 
 export const app = express();
 app.disable("x-powered-by");
+
+// Limits that keep one misbehaving client from using up the (small, free) server.
+// Exported so the tests can lower them.
+export const limits = {
+    maxConnections: 200,        // open WebSockets at once; each can hold one seat in one room
+    maxMessagesPerSecond: 20,   // per connection; a real game sends a few a minute
+};
+
+// Security headers on every response. The page only needs its own files and a WebSocket
+// back to this server, so the policy allows exactly that: no inline or third-party
+// scripts, and no other site may frame the game. The WebSocket address is spelled out
+// because older Safari doesn't count ws:// to the same host as 'self'.
+app.use((req, res, next) => {
+    const host = /^[\w.-]+(:\d+)?$/.test(req.headers.host ?? "") ? req.headers.host : "";
+    const sockets = host ? ` ws://${host} wss://${host}` : "";
+    res.setHeader("Content-Security-Policy", [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",     // the page toggles screens with style attributes
+        "img-src 'self' data:",
+        `connect-src 'self'${sockets}`,
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ].join("; "));
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+});
 
 export const server = http.createServer(app);
 // Game messages are tiny, so refuse anything over 1 KB instead of parsing it.
@@ -278,13 +310,32 @@ export function checkConnections(): void {
 }
 const heartbeat = setInterval(checkConnections, HEARTBEAT_MS);
 heartbeat.unref(); // never keep the process alive on its own
-wss.on("close", () => clearInterval(heartbeat));
+
+// Message counters start again every second (see the flood check below).
+const messageWindow = setInterval(() => {
+    wss.clients.forEach((socket) => {
+        (socket as Player).recentMessages = 0;
+    });
+}, 1000);
+messageWindow.unref();
+wss.on("close", () => {
+    clearInterval(heartbeat);
+    clearInterval(messageWindow);
+});
 
 wss.on("connection", (socket) => {
     const ws = socket as Player;
     ws.playerId = null;
     ws.playerName = Game.playerName(null);
     ws.isAlive = true;
+    ws.recentMessages = 0;
+
+    // At the limit, say so and hang up, instead of letting connections pile up.
+    if (wss.clients.size > limits.maxConnections) {
+        safeSend(ws, { type: "busy" });
+        ws.close(1013, "Server is full");
+        return;
+    }
     ws.on("pong", () => {
         ws.isAlive = true;
     });
@@ -296,6 +347,12 @@ wss.on("connection", (socket) => {
     });
 
     ws.on("message", (raw) => {
+        // Nobody plays this fast: a flood is a script, so drop the connection.
+        if (++ws.recentMessages > limits.maxMessagesPerSecond) {
+            ws.close(1008, "Too many messages");
+            return;
+        }
+
         // A malformed frame must never take the server down.
         let data: unknown;
         try {
