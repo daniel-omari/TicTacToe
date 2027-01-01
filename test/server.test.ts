@@ -4,6 +4,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import * as Game from "../src/shared/game.js";
@@ -423,6 +424,29 @@ test("connections over the limit are told the server is busy, then closed", asyn
     } finally {
         limits.maxConnections = normal;
     }
+    host.close();
+});
+
+test("an oversized message from a refused connection doesn't crash the server", async () => {
+    const [host] = await createRoom();
+    await pause(100);
+    const normal = limits.maxConnections;
+    limits.maxConnections = wss.clients.size;
+    try {
+        // By hand, so the message arrives together with the request to connect. A real
+        // client would already have seen the server hang up.
+        const socket = net.connect((server.address() as AddressInfo).port, "localhost");
+        const handshake = ["GET / HTTP/1.1", `Host: ${baseUrl}`, "Connection: Upgrade", "Upgrade: websocket",
+            "Sec-WebSocket-Version: 13", `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}`];
+        const header = Buffer.from([0x81, 0xfe, 0x13, 0x88, 0, 0, 0, 0]);   // a masked text of 5000 bytes
+        socket.write(Buffer.concat([Buffer.from(handshake.join("\r\n") + "\r\n\r\n"), header, Buffer.alloc(5000, "x")]));
+        socket.resume();
+        await new Promise((resolve) => socket.on("close", resolve).on("error", resolve));
+    } finally {
+        limits.maxConnections = normal;
+    }
+    await pause();
+    assert.equal((await fetch(`http://${baseUrl}/leaderboard`)).status, 200);
     host.close();
 });
 

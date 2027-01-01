@@ -364,13 +364,21 @@ function startOnlineGame(request: OnlineRequest): void {
     ws = socket;
 
     let connected = false;
+    // The free host puts the server to sleep when nobody is playing
+    const slow = setTimeout(() => {
+        if (ws !== socket || connected) return;
+        state.notice = "Waking the server up. This can take up to a minute...";
+        render();
+    }, 3000);
     socket.onopen = () => {
         connected = true;
+        clearTimeout(slow);
         send(socket, { ...request, player: playerId });
     };
 
     // Without this a dead or unreachable server would leave the page "searching" forever
     socket.onclose = () => {
+        clearTimeout(slow);
         if (state.mode !== "online") return; // we left on purpose via the Menu button
         state.active = false;
         state.rematch = "hidden";
