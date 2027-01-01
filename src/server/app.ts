@@ -330,6 +330,13 @@ wss.on("connection", (socket) => {
     ws.isAlive = true;
     ws.recentMessages = 0;
 
+    // Socket-level errors (like an oversized message) close that connection. Without a
+    // listener, Node would treat them as uncaught and take the whole server down.
+    // It comes first, so that connections refused below have one too.
+    ws.on("error", (err) => {
+        console.error("Connection error:", err.message);
+    });
+
     // At the limit, say so and hang up, instead of letting connections pile up.
     if (wss.clients.size > limits.maxConnections) {
         safeSend(ws, { type: "busy" });
@@ -338,12 +345,6 @@ wss.on("connection", (socket) => {
     }
     ws.on("pong", () => {
         ws.isAlive = true;
-    });
-
-    // Socket-level errors (like an oversized message) close that connection. Without a
-    // listener, Node would treat them as uncaught and take the whole server down.
-    ws.on("error", (err) => {
-        console.error("Connection error:", err.message);
     });
 
     ws.on("message", (raw) => {

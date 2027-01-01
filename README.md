@@ -196,7 +196,7 @@ served the page, over `wss://` on HTTPS, so no URLs need changing.
 ## Testing
 
 ```bash
-npm test        # compiles, then runs 43 tests: rules and AI, plus server integration tests
+npm test        # compiles, then runs 44 tests: rules and AI, plus server integration tests
 npm run lint    # ESLint
 npm run build   # just compile (and type-check)
 ```
